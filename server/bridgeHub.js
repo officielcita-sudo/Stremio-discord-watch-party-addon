@@ -58,9 +58,13 @@ export function attachBridgeServer(httpServer) {
           bodyStream: reqState.stream
         });
       } else if (msg.type === 'res_chunk') {
-        reqState.stream.write(Buffer.from(msg.data, 'base64'));
+        if (!reqState.stream.destroyed) {
+          reqState.stream.write(Buffer.from(msg.data, 'base64'));
+        }
       } else if (msg.type === 'res_end') {
-        reqState.stream.end();
+        if (!reqState.stream.destroyed) {
+          reqState.stream.end();
+        }
         entry.pending.delete(msg.id);
       } else if (msg.type === 'res_error') {
         if (!reqState.settled) {

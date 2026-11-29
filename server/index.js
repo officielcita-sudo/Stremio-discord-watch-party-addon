@@ -33,6 +33,11 @@ app.set('trust proxy', 1);
 app.use(cors());
 app.use(express.json());
 
+// Health check endpoint (also useful for keeping Render free tier warm)
+app.get('/health', (_req, res) => {
+  res.status(200).json({ ok: true, uptime: process.uptime() });
+});
+
 // Public config for frontend Discord SDK initialization
 app.get('/api/config', (_req, res) => {
   res.json({
@@ -213,6 +218,14 @@ if (isProd) {
   });
   app.use(vite.middlewares);
 }
+
+process.on('unhandledRejection', (err) => {
+  console.error('Unhandled rejection:', err);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught exception:', err);
+});
 
 server.listen(PORT, () => {
   console.log(`Stremio Discord Activity server running on http://localhost:${PORT}`);
