@@ -113,7 +113,7 @@ function updateHostProfileUI() {
     avatarEl.innerHTML = p.avatar
       ? `<img src="${proxyImg(p.avatar)}" alt="${p.name}" />`
       : p.name.charAt(0).toUpperCase();
-    statusEl.textContent = `Cloned: ${p.name} (${roomStremioState.library.length} library items)`;
+    statusEl.textContent = `Cloned: ${p.name} (${allAddons.length || ''} addons, ${roomStremioState.library.length} library items)`;
     logoutBtn.classList.remove('hidden');
   } else {
     shortEl.textContent = 'Host';
@@ -875,8 +875,8 @@ $('stremio-login-form').addEventListener('submit', async (e) => {
   }
   $('stremio-password').value = '';
   roomStremioState = data;
-  updateHostProfileUI();
   await loadAddonsAndBoard();
+  updateHostProfileUI();
 });
 
 $('stremio-logout-btn').addEventListener('click', async () => {

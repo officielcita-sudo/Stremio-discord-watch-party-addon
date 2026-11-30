@@ -58,7 +58,8 @@ export async function loginStremioAccount({ email, password, authKey }) {
     })
   ]);
 
-  const addons = (Array.isArray(rawAddons) ? rawAddons : [])
+  const addonArray = Array.isArray(rawAddons) ? rawAddons : (rawAddons?.addons || []);
+  const addons = addonArray
     .filter((item) => item?.manifest?.id && item?.transportUrl)
     .map((item) => {
       const m = item.manifest;
@@ -77,7 +78,8 @@ export async function loginStremioAccount({ email, password, authKey }) {
       };
     });
 
-  const allItems = (Array.isArray(rawLibrary) ? rawLibrary : [])
+  const libraryArray = Array.isArray(rawLibrary) ? rawLibrary : (rawLibrary?.items || []);
+  const allItems = libraryArray
     .filter((item) => item && !item.removed && item._id && item.name)
     .sort((a, b) => new Date(b._mtime || 0) - new Date(a._mtime || 0))
     .map((item) => ({
