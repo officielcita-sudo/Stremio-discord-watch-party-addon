@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { getRoomStremioAddons } from './sync.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(__dirname, '../data');
@@ -33,7 +34,11 @@ async function ensureDataFile() {
   }
 }
 
-export async function getAddons() {
+export async function getAddons(roomId = '') {
+  const cloned = roomId ? getRoomStremioAddons(roomId) : null;
+  if (cloned && cloned.length > 0) {
+    return cloned;
+  }
   await ensureDataFile();
   const raw = await fs.readFile(ADDONS_FILE, 'utf8');
   return JSON.parse(raw);
@@ -119,8 +124,8 @@ function formatExtra(extra) {
     .join('&');
 }
 
-export async function fetchCatalog({ addonId, type, id, extra = '' }) {
-  const addons = await getAddons();
+export async function fetchCatalog({ roomId = '', addonId, type, id, extra = '' }) {
+  const addons = await getAddons(roomId);
   const addon = addonId
     ? addons.find((a) => a.id === addonId)
     : addons.find((a) => a.resources.includes('catalog'));
@@ -136,8 +141,8 @@ export async function fetchCatalog({ addonId, type, id, extra = '' }) {
   return res.json();
 }
 
-export async function searchCatalogs({ query }) {
-  const addons = await getAddons();
+export async function searchCatalogs({ roomId = '', query }) {
+  const addons = await getAddons(roomId);
   const targets = [];
 
   for (const addon of addons) {
@@ -188,8 +193,8 @@ export async function searchCatalogs({ query }) {
   return { metas };
 }
 
-export async function fetchMeta({ type, id }) {
-  const addons = await getAddons();
+export async function fetchMeta({ roomId = '', type, id }) {
+  const addons = await getAddons(roomId);
   const metaAddons = addons.filter((a) => a.resources.includes('meta'));
   for (const addon of metaAddons) {
     if (addon.idPrefixes && !addon.idPrefixes.some((p) => id.startsWith(p))) {
@@ -210,8 +215,8 @@ export async function fetchMeta({ type, id }) {
   throw new Error('Metadata not found in any installed addon');
 }
 
-export async function fetchStreams({ type, id }) {
-  const addons = await getAddons();
+export async function fetchStreams({ roomId = '', type, id }) {
+  const addons = await getAddons(roomId);
   const streamAddons = addons.filter((a) => a.resources.includes('stream'));
 
   const results = await Promise.allSettled(
@@ -240,4 +245,31 @@ export async function fetchStreams({ type, id }) {
     }
   }
   return { streams };
+}
+
+export async function fetchSubtitles({ roomId = '', type, id }) {
+  const addons = await getAddons(roomId);
+  const subAddons = addons.filter((a) => a.resources.includes('subtitles'));
+
+  const results = await Promise.allSettled(
+    subAddons.map(async (addon) => {
+      const base = getBaseUrl(addon.manifestUrl);
+      const url = `${base}/subtitles/${encodeURIComponent(type)}/${encodeURIComponent(id)}.json`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      if (!res.ok) return [];
+      const data = await res.json();
+      return (data.subtitles || []).map((s) => ({
+        ...s,
+        _addonName: addon.name
+      }));
+    })
+  );
+
+  const subtitles = [];
+  for (const r of results) {
+    if (r.status === 'fulfilled' && Array.isArray(r.value)) {
+      subtitles.push(...r.value);
+    }
+  }
+  return { subtitles };
 }

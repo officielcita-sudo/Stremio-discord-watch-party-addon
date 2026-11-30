@@ -12,10 +12,17 @@ function getRoom(roomId) {
         playbackUrls: null,
         bridgeKey: null,
         queued: null,
+        subtitleUrl: null,
         useHls: true,
         isPlaying: false,
         currentTime: 0,
         updatedAt: Date.now()
+      },
+      stremio: {
+        profile: null,
+        addons: null,
+        library: [],
+        continueWatching: []
       }
     });
   }
@@ -35,6 +42,45 @@ export function queueMediaForRoom(roomId, media) {
   const room = getRoom(roomId);
   room.state.queued = { ...media, queuedAt: Date.now() };
   broadcast(room, { type: 'queued', media: room.state.queued });
+}
+
+export function setRoomStremioSession(roomId, session) {
+  const room = getRoom(roomId);
+  if (!session) {
+    room.stremio = { profile: null, addons: null, library: [], continueWatching: [] };
+  } else {
+    room.stremio = {
+      profile: session.profile || null,
+      addons: session.addons || null,
+      library: session.library || [],
+      continueWatching: session.continueWatching || []
+    };
+  }
+  broadcast(room, {
+    type: 'room_stremio',
+    profile: room.stremio.profile,
+    addonCount: room.stremio.addons ? room.stremio.addons.length : 0,
+    libraryCount: room.stremio.library.length
+  });
+  return getRoomStremioPublicState(roomId);
+}
+
+export function getRoomStremioAddons(roomId) {
+  if (!roomId || !rooms.has(roomId)) return null;
+  return rooms.get(roomId).stremio?.addons || null;
+}
+
+export function getRoomStremioPublicState(roomId) {
+  if (!roomId || !rooms.has(roomId)) {
+    return { profile: null, library: [], continueWatching: [], hasClonedAddons: false };
+  }
+  const s = rooms.get(roomId).stremio;
+  return {
+    profile: s.profile,
+    library: s.library,
+    continueWatching: s.continueWatching,
+    hasClonedAddons: Boolean(s.addons)
+  };
 }
 
 export function attachSyncServer() {
@@ -79,6 +125,9 @@ export function attachSyncServer() {
       if (msg.type === 'attach_bridge') {
         room.state.bridgeKey = msg.bridgeKey ? String(msg.bridgeKey).trim() : null;
         broadcast(room, { type: 'bridge_attached', bridgeKey: room.state.bridgeKey });
+      } else if (msg.type === 'subtitle') {
+        room.state.subtitleUrl = msg.subtitleUrl || null;
+        broadcast(room, { type: 'subtitle', subtitleUrl: room.state.subtitleUrl, by: user.username }, ws);
       } else if (msg.type === 'select_media') {
         room.state = {
           ...room.state,

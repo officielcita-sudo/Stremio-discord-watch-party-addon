@@ -11,18 +11,21 @@ import {
   fetchCatalog,
   searchCatalogs,
   fetchMeta,
-  fetchStreams
+  fetchStreams,
+  fetchSubtitles
 } from './addons.js';
 import {
   checkStremioServer,
   prepareStreamPlayback,
   proxyStremioRequest,
   proxyExternalRequest,
-  proxyImageRequest
+  proxyImageRequest,
+  proxySubtitleRequest
 } from './stremioProxy.js';
-import { attachSyncServer } from './sync.js';
+import { attachSyncServer, setRoomStremioSession, getRoomStremioPublicState } from './sync.js';
 import { attachBridgeServer } from './bridgeHub.js';
 import { createStremioAddonRouter } from './stremioAddon.js';
+import { loginStremioAccount } from './stremioApi.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -79,10 +82,35 @@ app.get('/api/stremio/status', async (req, res) => {
 // Installable Stremio Addon (/configure, /manifest.json, /:config/stream/..., /queue)
 app.use(createStremioAddonRouter());
 
-// Addon management
-app.get('/api/addons', async (_req, res) => {
+// Ephemeral Host Stremio Account cloning per room (wiped on disconnect)
+app.get('/api/room/stremio-state', (req, res) => {
+  const room = String(req.query.room || '');
+  res.json(getRoomStremioPublicState(room));
+});
+
+app.post('/api/room/stremio-login', async (req, res) => {
   try {
-    res.json({ addons: await getAddons() });
+    const { roomId, email, password, authKey } = req.body;
+    if (!roomId) return res.status(400).json({ error: 'roomId is required' });
+    const session = await loginStremioAccount({ email, password, authKey });
+    const state = setRoomStremioSession(String(roomId), session);
+    res.json(state);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/room/stremio-disconnect', (req, res) => {
+  const { roomId } = req.body || {};
+  if (!roomId) return res.status(400).json({ error: 'roomId is required' });
+  const state = setRoomStremioSession(String(roomId), null);
+  res.json(state);
+});
+
+// Addon management
+app.get('/api/addons', async (req, res) => {
+  try {
+    res.json({ addons: await getAddons(String(req.query.room || '')) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -111,8 +139,8 @@ app.delete('/api/addons/:id', async (req, res) => {
 // Stremio Addon Protocol endpoints
 app.get('/api/catalog', async (req, res) => {
   try {
-    const { addonId, type, id, extra } = req.query;
-    const data = await fetchCatalog({ addonId, type, id, extra });
+    const { room, addonId, type, id, extra } = req.query;
+    const data = await fetchCatalog({ roomId: String(room || ''), addonId, type, id, extra });
     res.json(data);
   } catch (err) {
     res.status(502).json({ error: err.message });
@@ -123,7 +151,7 @@ app.get('/api/search', async (req, res) => {
   try {
     const q = (req.query.q || '').trim();
     if (!q) return res.json({ metas: [] });
-    const data = await searchCatalogs({ query: q });
+    const data = await searchCatalogs({ roomId: String(req.query.room || ''), query: q });
     res.json(data);
   } catch (err) {
     res.status(502).json({ error: err.message });
@@ -132,8 +160,8 @@ app.get('/api/search', async (req, res) => {
 
 app.get('/api/meta', async (req, res) => {
   try {
-    const { type, id } = req.query;
-    const data = await fetchMeta({ type, id });
+    const { room, type, id } = req.query;
+    const data = await fetchMeta({ roomId: String(room || ''), type, id });
     res.json(data);
   } catch (err) {
     res.status(502).json({ error: err.message });
@@ -142,8 +170,18 @@ app.get('/api/meta', async (req, res) => {
 
 app.get('/api/streams', async (req, res) => {
   try {
-    const { type, id } = req.query;
-    const data = await fetchStreams({ type, id });
+    const { room, type, id } = req.query;
+    const data = await fetchStreams({ roomId: String(room || ''), type, id });
+    res.json(data);
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
+});
+
+app.get('/api/subtitles', async (req, res) => {
+  try {
+    const { room, type, id } = req.query;
+    const data = await fetchSubtitles({ roomId: String(room || ''), type, id });
     res.json(data);
   } catch (err) {
     res.status(502).json({ error: err.message });
@@ -181,6 +219,12 @@ app.get('/proxy/external', (req, res) => {
 
 app.get('/proxy/image', (req, res) => {
   proxyImageRequest(req, res).catch(() => {
+    if (!res.headersSent) res.status(502).end();
+  });
+});
+
+app.get('/proxy/subtitle', (req, res) => {
+  proxySubtitleRequest(req, res).catch(() => {
     if (!res.headersSent) res.status(502).end();
   });
 });

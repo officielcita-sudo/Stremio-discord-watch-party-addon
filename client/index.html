@@ -3,125 +3,223 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Stremio Discord Activity</title>
+  <title>Stremio Watch Party</title>
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
-  <div id="app">
-    <header class="topbar">
-      <div class="brand">
-        <div class="logo-dot"></div>
-        <span>Stremio Activity</span>
+  <div id="app" class="stremio-shell">
+    <!-- Left Stremio Sidebar -->
+    <aside class="sidebar">
+      <div class="sidebar-logo" title="Stremio Watch Party">
+        <img src="/icon.jpg" alt="Logo" />
       </div>
+      <nav class="sidebar-nav">
+        <button class="nav-item active" data-view="board">
+          <span class="nav-icon">&#8962;</span>
+          <span class="nav-label">Board</span>
+        </button>
+        <button class="nav-item" data-view="discover">
+          <span class="nav-icon">&#9788;</span>
+          <span class="nav-label">Discover</span>
+        </button>
+        <button class="nav-item" data-view="library">
+          <span class="nav-icon">&#9733;</span>
+          <span class="nav-label">Library</span>
+        </button>
+        <button class="nav-item" data-view="addons">
+          <span class="nav-icon">&#10070;</span>
+          <span class="nav-label">Addons</span>
+        </button>
+      </nav>
+      <button id="host-profile-btn" class="sidebar-profile" title="Host Stremio Account & Bridge">
+        <div id="host-avatar" class="avatar-circle">S</div>
+        <span id="host-name-short" class="nav-label">Host</span>
+      </button>
+    </aside>
 
-      <div class="search-wrap">
-        <input id="search-input" type="search" placeholder="Search movies & series..." />
-      </div>
-
-      <div class="nav-actions">
-        <span id="server-badge" class="badge badge-warn" title="Local/Bridged Stremio Server Status">Server: Checking...</span>
-        <button id="room-key-btn" class="badge badge-info" style="cursor:pointer" title="Set Room Key from /configure">Room Key</button>
-        <span id="room-badge" class="badge badge-info">Peers: 1</span>
-        <button id="open-addons-btn" class="btn btn-secondary">Addons</button>
-      </div>
-    </header>
-
-    <div id="player-section" class="player-section hidden">
-      <div class="player-bar">
-        <div class="player-title-wrap">
-          <strong id="now-playing-title">Now Playing</strong>
-          <span id="now-playing-sub" class="muted"></span>
+    <!-- Main Workspace -->
+    <div class="workspace">
+      <header class="topbar">
+        <div class="search-wrap">
+          <input id="search-input" type="search" placeholder="Search or paste link..." />
         </div>
-        <div class="player-controls-extra">
-          <label class="toggle-label">
-            <input type="checkbox" id="hls-toggle" checked />
-            <span>HLS Transcode (MKV/HEVC safe)</span>
-          </label>
-          <button id="fullscreen-btn" class="btn btn-secondary" title="Toggle Fullscreen (F)">Fullscreen</button>
-          <button id="close-player-btn" class="btn btn-ghost">Close Player</button>
+        <div class="nav-actions">
+          <span id="server-badge" class="badge badge-warn">Stremio: Offline</span>
+          <span id="room-badge" class="badge badge-info">Peers: 1</span>
+          <button id="room-key-btn" class="btn btn-secondary">Link Stremio &amp; Bridge</button>
+        </div>
+      </header>
+
+      <!-- Views -->
+      <main id="main-views" class="main-views">
+        <!-- Board View -->
+        <section id="view-board" class="view-section">
+          <div id="board-content"></div>
+        </section>
+
+        <!-- Discover View -->
+        <section id="view-discover" class="view-section hidden">
+          <div class="discover-filters">
+            <select id="discover-type" class="stremio-select">
+              <option value="movie">Movies</option>
+              <option value="series">Series</option>
+            </select>
+            <select id="discover-catalog" class="stremio-select"></select>
+          </div>
+          <div id="discover-grid" class="catalog-grid"></div>
+          <div id="load-more-wrap" class="load-more-wrap hidden">
+            <button id="load-more-btn" class="btn btn-secondary">Load More</button>
+          </div>
+        </section>
+
+        <!-- Library View -->
+        <section id="view-library" class="view-section hidden">
+          <div class="section-header">
+            <h2>Host Library</h2>
+            <div class="tabs" id="library-tabs">
+              <button class="tab active" data-lib-type="all">All</button>
+              <button class="tab" data-lib-type="movie">Movies</button>
+              <button class="tab" data-lib-type="series">Series</button>
+            </div>
+          </div>
+          <div id="library-grid" class="catalog-grid"></div>
+        </section>
+
+        <!-- Addons View -->
+        <section id="view-addons" class="view-section hidden">
+          <div class="section-header">
+            <h2>Installed Addons</h2>
+          </div>
+          <p class="muted">When the host signs in to Stremio, all their addons are cloned here automatically. You can also add extra addons below:</p>
+          <form id="install-addon-form" class="addon-form" style="max-width:640px">
+            <input id="addon-url-input" type="text" placeholder="https://.../manifest.json or stremio://..." required />
+            <button type="submit" class="btn btn-primary">Install</button>
+          </form>
+          <div id="addon-error" class="error-text hidden"></div>
+          <div id="addons-list" class="addons-list"></div>
+        </section>
+
+        <!-- Search Results View -->
+        <section id="view-search" class="view-section hidden">
+          <div class="section-header">
+            <h2 id="search-heading">Search Results</h2>
+            <button id="clear-search-btn" class="btn btn-ghost">Clear</button>
+          </div>
+          <div id="search-grid" class="catalog-grid"></div>
+        </section>
+      </main>
+    </div>
+
+    <!-- Stremio Detail Overlay -->
+    <div id="detail-overlay" class="detail-overlay hidden">
+      <div id="detail-backdrop" class="detail-backdrop"></div>
+      <div class="detail-inner">
+        <button id="close-detail-btn" class="btn btn-ghost detail-back-btn">&larr; Back</button>
+        <div id="detail-body" class="detail-layout"></div>
+      </div>
+    </div>
+
+    <!-- Custom Stremio-Style Player Overlay -->
+    <div id="player-section" class="player-overlay hidden">
+      <video id="video-player" playsinline crossorigin="anonymous"></video>
+
+      <div class="player-ui" id="player-ui">
+        <div class="player-top">
+          <button id="close-player-btn" class="icon-btn" title="Back">&larr;</button>
+          <div class="player-title-wrap">
+            <strong id="now-playing-title">Now Playing</strong>
+            <span id="now-playing-sub" class="muted"></span>
+          </div>
+          <div class="player-top-right">
+            <span id="sync-status" class="badge badge-info">Synced</span>
+            <label class="toggle-label">
+              <input type="checkbox" id="hls-toggle" checked />
+              <span>HLS</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="player-bottom">
+          <div class="seek-row">
+            <span id="time-current" class="time-label">0:00</span>
+            <input id="seek-bar" type="range" min="0" max="100" value="0" step="0.1" />
+            <span id="time-duration" class="time-label">0:00</span>
+          </div>
+
+          <div class="controls-row">
+            <div class="controls-left">
+              <button id="play-pause-btn" class="icon-btn" title="Play / Pause (Space)">&#9654;</button>
+              <button id="skip-back-btn" class="icon-btn" title="-10s">-10s</button>
+              <button id="skip-fwd-btn" class="icon-btn" title="+10s">+10s</button>
+              <button id="mute-btn" class="icon-btn" title="Mute">&#128266;</button>
+              <input id="volume-bar" type="range" min="0" max="1" step="0.05" value="1" />
+            </div>
+
+            <div class="controls-right">
+              <button id="next-ep-btn" class="btn btn-secondary hidden">Next Episode &raquo;</button>
+              <div class="sub-wrap">
+                <button id="subtitles-btn" class="btn btn-secondary" title="Subtitles">CC</button>
+                <div id="subtitles-menu" class="subtitles-menu hidden"></div>
+              </div>
+              <select id="speed-select" class="speed-select" title="Playback Speed">
+                <option value="1">1x</option>
+                <option value="1.25">1.25x</option>
+                <option value="1.5">1.5x</option>
+                <option value="2">2x</option>
+              </select>
+              <button id="fullscreen-btn" class="icon-btn" title="Fullscreen (F)">&#x26F6;</button>
+            </div>
+          </div>
         </div>
       </div>
-      <div class="video-container">
-        <video id="video-player" controls playsinline></video>
-      </div>
-      <div id="sync-status" class="sync-status muted">Watch-Together Sync Active</div>
     </div>
 
-    <main class="main-content">
-      <div id="catalog-tabs" class="tabs"></div>
-
-      <div id="catalog-grid" class="catalog-grid"></div>
-      <div id="load-more-wrap" class="load-more-wrap hidden">
-        <button id="load-more-btn" class="btn btn-secondary">Load More</button>
-      </div>
-    </main>
-
-    <!-- Media Detail & Streams Modal -->
-    <div id="detail-modal" class="modal hidden">
-      <div class="modal-backdrop" data-close="detail-modal"></div>
-      <div class="modal-card detail-card">
-        <button class="modal-close" data-close="detail-modal">&times;</button>
-        <div id="detail-body"></div>
-      </div>
-    </div>
-
-    <!-- Addons Modal -->
-    <div id="addons-modal" class="modal hidden">
-      <div class="modal-backdrop" data-close="addons-modal"></div>
-      <div class="modal-card">
-        <button class="modal-close" data-close="addons-modal">&times;</button>
-        <h2>Installed Stremio Addons</h2>
-        <p class="muted">Paste any Stremio addon manifest URL (e.g., Torrentio <code>https://torrentio.strem.fun/manifest.json</code> or <code>stremio://...</code>).</p>
-        <form id="install-addon-form" class="addon-form">
-          <input id="addon-url-input" type="text" placeholder="https://.../manifest.json or stremio://..." required />
-          <button type="submit" class="btn btn-primary">Install</button>
-        </form>
-        <div id="addon-error" class="error-text hidden"></div>
-        <div id="addons-list" class="addons-list"></div>
-      </div>
-    </div>
-
-    <!-- Link Bridge / Host Setup Modal -->
+    <!-- Host Stremio Account + Local Bridge Modal -->
     <div id="bridge-modal" class="modal hidden">
       <div class="modal-backdrop" data-close="bridge-modal"></div>
       <div class="modal-card">
         <button class="modal-close" data-close="bridge-modal">&times;</button>
-        <h2>Host With Your Own Stremio</h2>
-        <p class="muted">Generate a Room Key below to link your PC's Stremio app to this Discord voice channel.</p>
+        <h2>Host Stremio Account &amp; Bridge</h2>
+        <p class="muted">Clone your Stremio profile, addons (Torrentio, OpenSubtitles, etc.), and library into this room until the session ends.</p>
 
-        <form id="bridge-form">
-          <label class="field-label" for="bridge-key-input">1. Your Room Key</label>
-          <div class="addon-form" style="margin-top:6px">
-            <input id="bridge-key-input" type="text" placeholder="e.g. room-abc123" />
-            <button id="gen-bridge-key-btn" type="button" class="btn btn-secondary">New Key</button>
-            <button id="copy-bridge-key-btn" type="button" class="btn btn-secondary">Copy</button>
+        <div class="setup-box">
+          <div class="setup-step">
+            <strong>1. Clone Host Stremio Account (Optional)</strong>
+            <p id="stremio-account-status" class="muted" style="margin:4px 0 8px">Not signed in (using default Cinemeta).</p>
+            <form id="stremio-login-form" class="login-grid">
+              <input id="stremio-email" type="email" placeholder="Stremio Email" required />
+              <input id="stremio-password" type="password" placeholder="Stremio Password" required />
+              <div class="modal-actions" style="justify-content:flex-start; margin-top:4px">
+                <button type="submit" class="btn btn-primary">Clone My Stremio</button>
+                <button id="stremio-logout-btn" type="button" class="btn btn-danger hidden">Disconnect Account</button>
+              </div>
+              <div id="stremio-login-err" class="error-text hidden"></div>
+            </form>
           </div>
 
-          <div class="setup-box">
-            <div class="setup-step">
-              <strong>2. Install Stremio Addon</strong>
-              <p class="muted" style="margin:4px 0 8px">Paste this URL into Stremio's <em>Addons → Community Addons</em> search bar (or open <code>/configure</code>):</p>
-              <div class="copy-row">
-                <code id="modal-manifest-url" class="code-pill"></code>
-                <button id="copy-manifest-url-btn" type="button" class="btn btn-secondary">Copy URL</button>
+          <div class="setup-step">
+            <strong>2. Link Local Stremio Bridge (For Torrents)</strong>
+            <form id="bridge-form">
+              <div class="addon-form" style="margin:8px 0">
+                <input id="bridge-key-input" type="text" placeholder="e.g. room-abc123" />
+                <button id="gen-bridge-key-btn" type="button" class="btn btn-secondary">New Key</button>
+                <button id="copy-bridge-key-btn" type="button" class="btn btn-secondary">Copy</button>
               </div>
-            </div>
-
-            <div class="setup-step">
-              <strong>3. Run Local Bridge (for Torrents)</strong>
-              <p class="muted" style="margin:4px 0 8px">Run this 1-line command in Command Prompt / Terminal while Stremio is open (requires Node.js 22+):</p>
-              <div class="copy-row">
+              <div class="copy-row" style="margin-bottom:8px">
                 <code id="modal-bridge-cmd" class="code-pill"></code>
                 <button id="copy-bridge-cmd-btn" type="button" class="btn btn-secondary">Copy Cmd</button>
               </div>
-            </div>
+              <div class="copy-row" style="margin-bottom:10px">
+                <code id="modal-manifest-url" class="code-pill"></code>
+                <button id="copy-manifest-url-btn" type="button" class="btn btn-secondary">Copy Addon</button>
+              </div>
+              <div class="modal-actions">
+                <button id="unlink-bridge-btn" type="button" class="btn btn-danger">Unlink Bridge</button>
+                <button type="submit" class="btn btn-primary">Link Bridge to Room</button>
+              </div>
+            </form>
           </div>
-
-          <div class="modal-actions">
-            <button id="unlink-bridge-btn" type="button" class="btn btn-danger">Unlink</button>
-            <button type="submit" class="btn btn-primary">Link to Voice Channel</button>
-          </div>
-        </form>
+        </div>
       </div>
     </div>
   </div>

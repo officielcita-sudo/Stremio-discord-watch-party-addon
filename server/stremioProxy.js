@@ -208,3 +208,28 @@ export async function proxyImageRequest(req, res) {
   const buf = Buffer.from(await upstream.arrayBuffer());
   return res.send(buf);
 }
+
+export async function proxySubtitleRequest(req, res) {
+  const targetUrl = req.query.url;
+  if (!targetUrl || (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://'))) {
+    return res.status(400).end();
+  }
+
+  const upstream = await fetch(targetUrl, {
+    headers: { 'User-Agent': 'StremioDiscordActivity/1.0' },
+    signal: AbortSignal.timeout(10000)
+  });
+  if (!upstream.ok) {
+    return res.status(upstream.status).end();
+  }
+
+  let text = await upstream.text();
+  if (!text.trimStart().startsWith('WEBVTT')) {
+    // Convert SRT timestamps (00:00:01,500 --> 00:00:03,000) to WebVTT
+    text = 'WEBVTT\n\n' + text.replace(/\r\n/g, '\n').replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
+  }
+
+  res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  return res.send(text);
+}
