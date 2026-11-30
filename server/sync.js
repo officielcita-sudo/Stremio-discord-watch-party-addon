@@ -1,6 +1,15 @@
 import { WebSocketServer } from 'ws';
+import { getBridgeStremioSession, onBridgeStremioSession } from './bridgeHub.js';
 
 const rooms = new Map();
+
+onBridgeStremioSession((bridgeKey, session) => {
+  for (const [roomId, room] of rooms.entries()) {
+    if (room.state.bridgeKey === bridgeKey) {
+      setRoomStremioSession(roomId, session);
+    }
+  }
+});
 
 function getRoom(roomId) {
   if (!rooms.has(roomId)) {
@@ -125,6 +134,10 @@ export function attachSyncServer() {
       if (msg.type === 'attach_bridge') {
         room.state.bridgeKey = msg.bridgeKey ? String(msg.bridgeKey).trim() : null;
         broadcast(room, { type: 'bridge_attached', bridgeKey: room.state.bridgeKey });
+        const bridgeSession = room.state.bridgeKey ? getBridgeStremioSession(room.state.bridgeKey) : null;
+        if (bridgeSession) {
+          setRoomStremioSession(currentRoomId, bridgeSession);
+        }
       } else if (msg.type === 'subtitle') {
         room.state.subtitleUrl = msg.subtitleUrl || null;
         broadcast(room, { type: 'subtitle', subtitleUrl: room.state.subtitleUrl, by: user.username }, ws);

@@ -2,8 +2,20 @@ import crypto from 'node:crypto';
 import { PassThrough } from 'node:stream';
 import { WebSocketServer } from 'ws';
 
-// roomKey -> { ws, stremioVersion, pending: Map<reqId, { resolve, reject, stream }> }
+// roomKey -> { ws, stremioVersion, stremioSession, pending: Map<reqId, { resolve, reject, stream }> }
 const bridges = new Map();
+const sessionListeners = new Set();
+
+export function onBridgeStremioSession(cb) {
+  sessionListeners.add(cb);
+  return () => sessionListeners.delete(cb);
+}
+
+export function getBridgeStremioSession(roomKey) {
+  const entry = bridges.get(roomKey);
+  if (!entry || entry.ws.readyState !== 1) return null;
+  return entry.stremioSession || null;
+}
 
 export function hasBridge(roomKey) {
   const entry = bridges.get(roomKey);
@@ -39,6 +51,7 @@ export function attachBridgeServer(httpServer) {
         bridges.set(registeredRoom, {
           ws,
           stremioVersion: msg.stremioVersion || 'unknown',
+          stremioSession: null,
           pending: new Map()
         });
         ws.send(JSON.stringify({ type: 'registered', roomKey: registeredRoom }));
@@ -48,6 +61,13 @@ export function attachBridgeServer(httpServer) {
       if (!registeredRoom) return;
       const entry = bridges.get(registeredRoom);
       if (!entry) return;
+
+      if (msg.type === 'stremio_session' && msg.session) {
+        entry.stremioSession = msg.session;
+        for (const cb of sessionListeners) cb(registeredRoom, msg.session);
+        return;
+      }
+
       const reqState = entry.pending.get(msg.id);
       if (!reqState) return;
 
@@ -86,6 +106,7 @@ export function attachBridgeServer(httpServer) {
           p.stream.destroy();
         }
         bridges.delete(registeredRoom);
+        for (const cb of sessionListeners) cb(registeredRoom, null);
       }
     });
   });
