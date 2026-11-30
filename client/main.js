@@ -810,12 +810,41 @@ function updateBridgeModalPreview() {
   $('modal-bridge-cmd').textContent = `curl -sL ${origin}/download/bridge.mjs -o bridge.mjs && node bridge.mjs --room=${key} --server=${origin}`;
 }
 
-function copyWithFeedback(btn, text) {
-  navigator.clipboard?.writeText(text).then(() => {
-    const prev = btn.textContent;
-    btn.textContent = 'Copied!';
-    setTimeout(() => { btn.textContent = prev; }, 1200);
-  }).catch(() => {});
+async function copyWithFeedback(btn, text, selectEl = null) {
+  let copied = false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    }
+  } catch {}
+
+  if (!copied) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      copied = document.execCommand('copy');
+      document.body.removeChild(ta);
+    } catch {}
+  }
+
+  if (!copied && selectEl) {
+    const range = document.createRange();
+    range.selectNodeContents(selectEl);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  const prev = btn.textContent;
+  btn.textContent = copied ? 'Copied!' : 'Press Ctrl+C';
+  setTimeout(() => { btn.textContent = prev; }, 1400);
 }
 
 function openHostModal() {
@@ -831,9 +860,9 @@ $('gen-bridge-key-btn').addEventListener('click', () => {
   $('bridge-key-input').value = generateRoomKey();
   updateBridgeModalPreview();
 });
-$('copy-bridge-key-btn').addEventListener('click', () => copyWithFeedback($('copy-bridge-key-btn'), $('bridge-key-input').value.trim()));
-$('copy-manifest-url-btn').addEventListener('click', () => copyWithFeedback($('copy-manifest-url-btn'), $('modal-manifest-url').textContent));
-$('copy-bridge-cmd-btn').addEventListener('click', () => copyWithFeedback($('copy-bridge-cmd-btn'), $('modal-bridge-cmd').textContent));
+$('copy-bridge-key-btn').addEventListener('click', () => copyWithFeedback($('copy-bridge-key-btn'), $('bridge-key-input').value.trim(), $('bridge-key-input')));
+$('copy-manifest-url-btn').addEventListener('click', () => copyWithFeedback($('copy-manifest-url-btn'), $('modal-manifest-url').textContent, $('modal-manifest-url')));
+$('copy-bridge-cmd-btn').addEventListener('click', () => copyWithFeedback($('copy-bridge-cmd-btn'), $('modal-bridge-cmd').textContent, $('modal-bridge-cmd')));
 
 $('unlink-bridge-btn').addEventListener('click', async () => {
   roomBridgeKey = '';
