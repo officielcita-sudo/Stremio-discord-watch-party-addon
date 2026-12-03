@@ -1,5 +1,13 @@
 import { WebSocketServer } from 'ws';
-import { getBridgeStremioSession, onBridgeStremioSession } from './bridgeHub.js';
+import { getBridgeStremioSession, hasBridge, onBridgeStremioSession } from './bridgeHub.js';
+
+// Room state with currentTime advanced to "now", so late joiners land where everyone else is.
+function liveState(room) {
+  const s = room.state;
+  let t = Number(s.currentTime) || 0;
+  if (s.isPlaying && s.playbackUrls) t += (Date.now() - s.updatedAt) / 1000;
+  return { ...s, currentTime: t, updatedAt: Date.now() };
+}
 
 const rooms = new Map();
 
@@ -116,7 +124,7 @@ export function attachSyncServer() {
         ws.send(
           JSON.stringify({
             type: 'state',
-            state: room.state,
+            state: liveState(room),
             participants: room.clients.size
           })
         );
@@ -132,7 +140,14 @@ export function attachSyncServer() {
       const room = getRoom(currentRoomId);
 
       if (msg.type === 'attach_bridge') {
-        room.state.bridgeKey = msg.bridgeKey ? String(msg.bridgeKey).trim() : null;
+        const newKey = msg.bridgeKey ? String(msg.bridgeKey).trim() : null;
+        const curKey = room.state.bridgeKey;
+        // A viewer with an old saved key must not knock out the host's live bridge.
+        if (newKey && curKey && newKey !== curKey && hasBridge(curKey) && !hasBridge(newKey)) {
+          ws.send(JSON.stringify({ type: 'bridge_attached', bridgeKey: curKey }));
+          return;
+        }
+        room.state.bridgeKey = newKey;
         broadcast(room, { type: 'bridge_attached', bridgeKey: room.state.bridgeKey });
         const bridgeSession = room.state.bridgeKey ? getBridgeStremioSession(room.state.bridgeKey) : null;
         if (bridgeSession) {
@@ -148,6 +163,9 @@ export function attachSyncServer() {
           stream: msg.stream || null,
           playbackUrls: msg.playbackUrls || null,
           useHls: msg.useHls ?? true,
+          subtitleUrl: null,
+          hostUserId: user.id,
+          hostName: user.username,
           isPlaying: true,
           currentTime: 0,
           updatedAt: Date.now()
@@ -164,6 +182,7 @@ export function attachSyncServer() {
             isPlaying: room.state.isPlaying,
             currentTime: room.state.currentTime,
             updatedAt: room.state.updatedAt,
+            heartbeat: Boolean(msg.heartbeat),
             by: user.username
           },
           ws

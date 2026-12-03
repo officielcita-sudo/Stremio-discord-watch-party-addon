@@ -129,6 +129,54 @@ async function pipeFetchResponse(upstream, req, res, { rewriteM3u8 = false } = {
   nodeStream.pipe(res);
 }
 
+// Shared HLS segment cache: when several viewers watch the same stream, the host's PC
+// uploads each segment once and the server hands copies to everyone else.
+const SEGMENT_CACHE_MAX_BYTES = 120 * 1024 * 1024;
+const SEGMENT_MAX_BYTES = 25 * 1024 * 1024;
+const segmentCache = new Map(); // key -> { status, headers, buf }
+const segmentInflight = new Map(); // key -> Promise
+let segmentCacheBytes = 0;
+
+function isCacheableSegment(req, targetPath) {
+  return req.method === 'GET' && !req.headers.range && targetPath.includes('/hlsv2/') && !targetPath.includes('.m3u8');
+}
+
+function cachePut(key, item) {
+  if (item.status !== 200 || item.buf.length > SEGMENT_MAX_BYTES) return;
+  segmentCache.set(key, item);
+  segmentCacheBytes += item.buf.length;
+  for (const [k, v] of segmentCache) {
+    if (segmentCacheBytes <= SEGMENT_CACHE_MAX_BYTES) break;
+    segmentCache.delete(k);
+    segmentCacheBytes -= v.buf.length;
+  }
+}
+
+async function fetchSegmentViaBridge(roomKey, targetPath) {
+  const r = await bridgeFetch(roomKey, { method: 'GET', path: targetPath, headers: {} });
+  const chunks = [];
+  for await (const chunk of r.bodyStream) chunks.push(chunk);
+  return { status: r.status, headers: r.headers, buf: Buffer.concat(chunks) };
+}
+
+async function getSegment(roomKey, targetPath) {
+  const key = `${roomKey}|${targetPath}`;
+  const hit = segmentCache.get(key);
+  if (hit) {
+    segmentCache.delete(key);
+    segmentCache.set(key, hit); // keep recently used segments
+    return hit;
+  }
+  let pending = segmentInflight.get(key);
+  if (!pending) {
+    pending = fetchSegmentViaBridge(roomKey, targetPath)
+      .then((item) => { cachePut(key, item); return item; })
+      .finally(() => segmentInflight.delete(key));
+    segmentInflight.set(key, pending);
+  }
+  return pending;
+}
+
 export async function proxyStremioRequest(req, res, roomKey = '') {
   const useBridge = Boolean(roomKey && hasBridge(roomKey));
   const prefix = useBridge ? `/proxy/r/${encodeURIComponent(roomKey)}` : '/proxy/stremio';
@@ -136,6 +184,16 @@ export async function proxyStremioRequest(req, res, roomKey = '') {
 
   const headers = {};
   if (req.headers.range) headers.Range = req.headers.range;
+
+  if (useBridge && isCacheableSegment(req, targetPath)) {
+    const seg = await getSegment(roomKey, targetPath);
+    res.status(seg.status);
+    for (const h of ['content-type', 'cache-control']) {
+      if (seg.headers[h]) res.setHeader(h, seg.headers[h]);
+    }
+    res.setHeader('Content-Length', seg.buf.length);
+    return res.end(seg.buf);
+  }
 
   if (useBridge) {
     const bridgeRes = await bridgeFetch(roomKey, {

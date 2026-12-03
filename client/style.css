@@ -454,3 +454,55 @@ body {
   white-space: nowrap;
 }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
+
+/* Watch party: one-click join when Discord blocks autoplay */
+.join-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  border: 0;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 1.15rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.join-overlay .join-icon {
+  display: grid;
+  place-items: center;
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  background: var(--accent);
+  font-size: 2rem;
+  padding-left: 6px;
+  box-shadow: 0 0 0 10px rgba(123, 91, 245, 0.25);
+}
+.join-overlay:hover .join-icon { background: var(--accent-hover); }
+
+/* Watch party: get back to the room's movie after closing the player */
+.return-pill {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 90;
+  max-width: calc(100vw - 32px);
+  padding: 12px 20px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 0.95rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+}
+.return-pill:hover { background: var(--accent-hover); }

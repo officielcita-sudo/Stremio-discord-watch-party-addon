@@ -4,7 +4,6 @@ import { initDiscordSession } from './discord.js';
 let session = null;
 let ws = null;
 let hlsInstance = null;
-let suppressSyncEvents = false;
 let currentPlaybackUrls = null;
 let roomBridgeKey = localStorage.getItem('stremio_bridge_key') || '';
 let publicOrigin = '';
@@ -15,6 +14,8 @@ let currentMetaContext = null;
 let currentSeriesEpisodes = [];
 let currentEpisodeIdx = -1;
 let idleTimer = null;
+// Last known room playback: { playbackUrls, media, stream, isPlaying, currentTime, receivedAt, hostUserId, subtitleUrl }
+let roomMedia = null;
 
 const $ = (id) => document.getElementById(id);
 
@@ -27,6 +28,68 @@ const roomKeyBtn = $('room-key-btn');
 const syncStatus = $('sync-status');
 const hlsToggle = $('hls-toggle');
 const seekBar = $('seek-bar');
+
+/* ---------------- Watch-party helpers ---------------- */
+// Shown when Discord blocks autoplay: one click and the viewer is in sync.
+const joinOverlay = document.createElement('button');
+joinOverlay.type = 'button';
+joinOverlay.className = 'join-overlay hidden';
+joinOverlay.innerHTML = '<span class="join-icon">&#9654;</span><span>Click to join the movie</span>';
+playerSection.appendChild(joinOverlay);
+
+// Shown when a movie is playing in the room but this viewer's player is closed.
+const returnPill = document.createElement('button');
+returnPill.type = 'button';
+returnPill.className = 'return-pill hidden';
+document.body.appendChild(returnPill);
+
+function roomTimeNow() {
+  if (!roomMedia) return 0;
+  return roomMedia.currentTime + (roomMedia.isPlaying ? (Date.now() - roomMedia.receivedAt) / 1000 : 0);
+}
+
+function isRoomHost() {
+  return Boolean(roomMedia && session?.user?.id && roomMedia.hostUserId === session.user.id);
+}
+
+function playerOpen() {
+  return !playerSection.classList.contains('hidden');
+}
+
+function updateReturnPill() {
+  const show = Boolean(roomMedia?.playbackUrls) && !playerOpen();
+  returnPill.classList.toggle('hidden', !show);
+  if (show) returnPill.innerHTML = `&#9654; Back to the watch party: <strong>${roomMedia.media?.name || 'movie'}</strong>`;
+}
+
+function showJoinOverlay() { joinOverlay.classList.remove('hidden'); }
+function hideJoinOverlay() { joinOverlay.classList.add('hidden'); }
+
+function tryPlay() {
+  const p = videoEl.play();
+  if (p && typeof p.catch === 'function') {
+    p.then(hideJoinOverlay).catch((err) => {
+      if (err && err.name === 'NotAllowedError') showJoinOverlay();
+    });
+  }
+}
+
+joinOverlay.addEventListener('click', (e) => {
+  e.stopPropagation();
+  hideJoinOverlay();
+  if (roomMedia) {
+    const t = roomTimeNow();
+    if (Math.abs(videoEl.currentTime - t) > 1.5) videoEl.currentTime = t;
+    if (roomMedia.isPlaying) tryPlay();
+  } else {
+    tryPlay();
+  }
+});
+
+returnPill.addEventListener('click', () => {
+  if (!roomMedia?.playbackUrls) return;
+  loadVideoState({ ...roomMedia, currentTime: roomTimeNow() });
+});
 
 function proxyImg(url) {
   if (!url) return '';
@@ -150,8 +213,18 @@ function connectSync(roomId, user) {
         checkServerStatus();
       }
       if (msg.state?.playbackUrls) {
-        loadVideoState(msg.state);
+        const sameMedia =
+          playerOpen() &&
+          currentPlaybackUrls &&
+          currentPlaybackUrls.hlsProxyUrl === msg.state.playbackUrls.hlsProxyUrl;
+        roomMedia = { ...msg.state, receivedAt: Date.now() };
+        if (sameMedia) {
+          applyRemotePlayback({ isPlaying: msg.state.isPlaying, currentTime: msg.state.currentTime, by: msg.by || 'room' });
+        } else {
+          loadVideoState(roomMedia);
+        }
         if (msg.by) syncStatus.textContent = `Loaded by ${msg.by}`;
+        updateReturnPill();
       } else if (msg.state?.queued) {
         openDetailView(msg.state.queued);
       }
@@ -167,6 +240,11 @@ function connectSync(roomId, user) {
     } else if (msg.type === 'subtitle') {
       applySubtitleTrack(msg.subtitleUrl);
     } else if (msg.type === 'playback') {
+      if (roomMedia) {
+        roomMedia.isPlaying = Boolean(msg.isPlaying);
+        roomMedia.currentTime = Number(msg.currentTime) || 0;
+        roomMedia.receivedAt = Date.now();
+      }
       applyRemotePlayback(msg);
     }
   });
@@ -483,10 +561,11 @@ async function loadStreams(meta, type, videoId) {
     `/api/streams?room=${encodeURIComponent(getSyncRoomId())}&type=${encodeURIComponent(type)}&id=${encodeURIComponent(videoId)}`
   );
   const data = await res.json();
-  const streams = data.streams || [];
+  // Only streams the player can actually open (torrent or direct link); skip "open in app/browser" entries.
+  const streams = (data.streams || []).filter((s) => s.infoHash || s.url);
 
   if (!streams.length) {
-    container.innerHTML = '<p class="muted">No streams found. Link your Stremio account or install a stream addon like Torrentio.</p>';
+    container.innerHTML = '<p class="muted">No playable streams found. The host needs to run WatchParty-Host.bat and link the bridge.</p>';
     return;
   }
 
@@ -537,6 +616,7 @@ async function startStream(meta, stream, videoId) {
     isPlaying: true
   };
 
+  roomMedia = { ...statePayload, hostUserId: session?.user?.id, receivedAt: Date.now() };
   loadVideoState(statePayload);
   if (ws && ws.readyState === 1) {
     ws.send(JSON.stringify({ type: 'select_media', ...statePayload }));
@@ -554,27 +634,47 @@ function resetIdleTimer() {
 playerSection.addEventListener('mousemove', resetIdleTimer);
 playerSection.addEventListener('click', resetIdleTimer);
 
-function sendPlaybackSync() {
-  if (suppressSyncEvents || !ws || ws.readyState !== 1) return;
-  ws.send(
-    JSON.stringify({
-      type: 'playback',
-      isPlaying: !videoEl.paused,
-      currentTime: videoEl.currentTime
-    })
-  );
+// Only explicit user actions (buttons, seek bar, keyboard) are sent to the room.
+// Video element events are NOT sent: a viewer's player loading, buffering or being
+// closed must never pause or rewind everyone else.
+function sendPlaybackSync(heartbeat = false) {
+  if (!ws || ws.readyState !== 1 || !currentPlaybackUrls) return;
+  const isPlaying = !videoEl.paused;
+  const currentTime = videoEl.currentTime;
+  ws.send(JSON.stringify({ type: 'playback', isPlaying, currentTime, heartbeat }));
+  if (roomMedia && !heartbeat) {
+    roomMedia.isPlaying = isPlaying;
+    roomMedia.currentTime = currentTime;
+    roomMedia.receivedAt = Date.now();
+  }
 }
+
+function userTogglePlay() {
+  hideJoinOverlay();
+  if (videoEl.paused) tryPlay();
+  else videoEl.pause();
+  sendPlaybackSync();
+}
+
+function userSeek(t) {
+  videoEl.currentTime = Math.max(0, t);
+  sendPlaybackSync();
+}
+
+// Whoever started the movie reports its position every 5s so everyone stays together.
+setInterval(() => {
+  if (isRoomHost() && playerOpen() && !videoEl.paused && videoEl.readyState >= 2) {
+    sendPlaybackSync(true);
+  }
+}, 5000);
 
 videoEl.addEventListener('play', () => {
   $('play-pause-btn').innerHTML = '&#10074;&#10074;';
-  sendPlaybackSync();
 });
 videoEl.addEventListener('pause', () => {
   $('play-pause-btn').innerHTML = '&#9654;';
   playerUi.classList.remove('idle');
-  sendPlaybackSync();
 });
-videoEl.addEventListener('seeked', sendPlaybackSync);
 
 videoEl.addEventListener('timeupdate', () => {
   if (!videoEl.duration) return;
@@ -587,13 +687,11 @@ seekBar.addEventListener('input', () => {
   if (!videoEl.duration) return;
   videoEl.currentTime = (Number(seekBar.value) / 100) * videoEl.duration;
 });
+seekBar.addEventListener('change', () => sendPlaybackSync());
 
-$('play-pause-btn').addEventListener('click', () => {
-  if (videoEl.paused) videoEl.play().catch(() => {});
-  else videoEl.pause();
-});
-$('skip-back-btn').addEventListener('click', () => { videoEl.currentTime = Math.max(0, videoEl.currentTime - 10); });
-$('skip-fwd-btn').addEventListener('click', () => { videoEl.currentTime += 10; });
+$('play-pause-btn').addEventListener('click', userTogglePlay);
+$('skip-back-btn').addEventListener('click', () => userSeek(videoEl.currentTime - 10));
+$('skip-fwd-btn').addEventListener('click', () => userSeek(videoEl.currentTime + 10));
 $('volume-bar').addEventListener('input', (e) => { videoEl.volume = Number(e.target.value); });
 $('mute-btn').addEventListener('click', () => { videoEl.muted = !videoEl.muted; });
 $('speed-select').addEventListener('change', (e) => { videoEl.playbackRate = Number(e.target.value); });
@@ -608,29 +706,45 @@ $('next-ep-btn').addEventListener('click', () => {
 });
 
 function applyRemotePlayback(msg) {
-  suppressSyncEvents = true;
-  if (Math.abs(videoEl.currentTime - msg.currentTime) > 1.5) {
-    videoEl.currentTime = msg.currentTime;
+  if (!playerOpen() || !currentPlaybackUrls) return; // player closed: roomMedia keeps track for "Back to the watch party"
+  const target = Number(msg.currentTime) || 0;
+  // Heartbeats only correct real drift; explicit seeks/pauses apply tighter.
+  const threshold = msg.heartbeat ? 3 : 1.5;
+  if (Math.abs(videoEl.currentTime - target) > threshold) {
+    videoEl.currentTime = target;
   }
-  if (msg.isPlaying && videoEl.paused) videoEl.play().catch(() => {});
-  else if (!msg.isPlaying && !videoEl.paused) videoEl.pause();
-  syncStatus.textContent = `${msg.isPlaying ? 'Playing' : 'Paused'} • ${msg.by}`;
-  setTimeout(() => { suppressSyncEvents = false; }, 350);
+  if (msg.isPlaying && videoEl.paused) {
+    if (joinOverlay.classList.contains('hidden')) tryPlay();
+  } else if (!msg.isPlaying && !videoEl.paused) {
+    videoEl.pause();
+  }
+  if (!msg.heartbeat) syncStatus.textContent = `${msg.isPlaying ? 'Playing' : 'Paused'} • ${msg.by}`;
 }
 
-function attachMediaSource(url, isHls) {
+function attachMediaSource(url, isHls, { startTime = 0, autoplay = true } = {}) {
   if (hlsInstance) {
     hlsInstance.destroy();
     hlsInstance = null;
   }
+  videoEl.removeAttribute('src');
   if (isHls && Hls.isSupported()) {
-    hlsInstance = new Hls({ maxBufferLength: 30 });
+    hlsInstance = new Hls({ maxBufferLength: 30, startPosition: startTime > 1 ? startTime : -1 });
     hlsInstance.loadSource(url);
     hlsInstance.attachMedia(videoEl);
-    hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => videoEl.play().catch(() => {}));
+    hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
+      // Catch up on the seconds spent loading.
+      if (roomMedia && !isRoomHost() && roomMedia.isPlaying) {
+        const t = roomTimeNow();
+        if (Math.abs(videoEl.currentTime - t) > 3) videoEl.currentTime = t;
+      }
+      if (autoplay) tryPlay();
+    });
   } else {
     videoEl.src = url;
-    videoEl.play().catch(() => {});
+    videoEl.addEventListener('loadedmetadata', () => {
+      if (startTime > 1) videoEl.currentTime = startTime;
+    }, { once: true });
+    if (autoplay) tryPlay();
   }
 }
 
@@ -693,23 +807,27 @@ function loadVideoState(state) {
   $('now-playing-sub').textContent = state.stream?.title?.split('\n')[0] || '';
   $('next-ep-btn').classList.toggle('hidden', state.media?.type !== 'series' || currentEpisodeIdx < 0);
   playerSection.classList.remove('hidden');
+  hideJoinOverlay();
+  updateReturnPill();
 
-  suppressSyncEvents = true;
-  attachMediaSource(targetUrl, useHls);
-  if (state.currentTime > 0) videoEl.currentTime = state.currentTime;
+  attachMediaSource(targetUrl, useHls, {
+    startTime: Number(state.currentTime) || 0,
+    autoplay: state.isPlaying !== false
+  });
   if (state.media?.id) loadSubtitlesForMedia(state.media.type, state.media.id);
   if (state.subtitleUrl) applySubtitleTrack(state.subtitleUrl);
-  setTimeout(() => { suppressSyncEvents = false; }, 600);
 }
 
 hlsToggle.addEventListener('change', () => {
   if (!currentPlaybackUrls) return;
   const useHls = hlsToggle.checked;
-  const t = videoEl.currentTime;
-  attachMediaSource(useHls ? currentPlaybackUrls.hlsProxyUrl : currentPlaybackUrls.directProxyUrl, useHls);
-  videoEl.currentTime = t;
+  attachMediaSource(useHls ? currentPlaybackUrls.hlsProxyUrl : currentPlaybackUrls.directProxyUrl, useHls, {
+    startTime: videoEl.currentTime,
+    autoplay: !videoEl.paused
+  });
 });
 
+// Closing the player only affects this viewer; the movie keeps going for everyone else.
 $('close-player-btn').addEventListener('click', () => {
   videoEl.pause();
   if (hlsInstance) {
@@ -717,8 +835,11 @@ $('close-player-btn').addEventListener('click', () => {
     hlsInstance = null;
   }
   videoEl.removeAttribute('src');
+  currentPlaybackUrls = null;
+  hideJoinOverlay();
   if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
   playerSection.classList.add('hidden');
+  updateReturnPill();
 });
 
 function toggleFullscreen() {
@@ -737,8 +858,7 @@ document.addEventListener('keydown', (e) => {
     toggleFullscreen();
   } else if (e.key === ' ') {
     e.preventDefault();
-    if (videoEl.paused) videoEl.play().catch(() => {});
-    else videoEl.pause();
+    userTogglePlay();
   }
 });
 
